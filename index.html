@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Game Meriam dan Kapal</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.18.0/matter.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+            margin: 0;
+            background-color: #a0e9f8;
+            width: 100%;
+            height: 100%;
+        }
+        .ui-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            pointer-events: none;
+        }
+        .ui-container > * {
+            pointer-events: all;
+        }
+        .modal {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 2rem;
+            border-radius: 1rem;
+            text-align: center;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 1rem;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white flex flex-col items-center justify-center h-screen m-0 p-0">
+
+    <div id="game-container" class="w-full h-full relative">
+        <!-- Canvas akan dimasukkan di sini oleh JavaScript -->
+    </div>
+    
+    <div class="ui-container">
+        <div class="flex items-center gap-4">
+            <h1 id="levelTitle" class="text-2xl font-bold text-gray-800 drop-shadow-lg">Level 1</h1>
+            <div id="ammoContainer" class="text-xl font-bold text-gray-800 drop-shadow-lg bg-white/50 px-3 py-1 rounded-lg">
+                Amunisi: <span id="ammoCount">5</span>
+            </div>
+        </div>
+        <button id="resetButton" class="bg-red-500 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition-transform transform hover:scale-105">
+            Reset
+        </button>
+    </div>
+
+    <div id="levelCompleteModal" class="modal">
+        <h2 class="text-4xl font-bold mb-2">Armada Dikalahkan!</h2>
+        <button id="nextLevelButton" class="bg-green-500 hover:bg-green-700 text-white font-bold py-2 px-6 rounded-lg shadow-md">
+            Misi Berikutnya
+        </button>
+    </div>
+    
+    <div id="gameCompleteModal" class="modal">
+        <h2 class="text-4xl font-bold mb-2">Kemenangan Mutlak!</h2>
+        <p class="mb-4">Semua kapal musuh telah ditenggelamkan.</p>
+        <button id="playAgainButton" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-lg shadow-md">
+            Main Lagi
+        </button>
+    </div>
+    
+    <div id="gameOverModal" class="modal">
+        <h2 class="text-4xl font-bold mb-2">Misi Gagal!</h2>
+        <p class="mb-4">Anda kehabisan amunisi.</p>
+        <button id="tryAgainButton" class="bg-yellow-500 hover:bg-yellow-700 text-white font-bold py-2 px-6 rounded-lg shadow-md">
+            Coba Lagi
+        </button>
+    </div>
+
+
+    <script>
+        // Inisialisasi modul Matter.js
+        const { Engine, Render, Runner, World, Bodies, Body, Constraint, Mouse, MouseConstraint, Events, Composite } = Matter;
+
+        const gameContainer = document.getElementById('game-container');
+        const resetButton = document.getElementById('resetButton');
+        const levelTitle = document.getElementById('levelTitle');
+        const ammoCountSpan = document.getElementById('ammoCount');
+        
+        const levelCompleteModal = document.getElementById('levelCompleteModal');
+        const gameCompleteModal = document.getElementById('gameCompleteModal');
+        const gameOverModal = document.getElementById('gameOverModal');
+        
+        const nextLevelButton = document.getElementById('nextLevelButton');
+        const playAgainButton = document.getElementById('playAgainButton');
+        const tryAgainButton = document.getElementById('tryAgainButton');
+
+        let engine, render, runner;
+        let cannonball, cannonConstraint, water, mouseConstraint;
+        let enemyShips = [];
+        let isFiring = false;
+        let currentLevel = 0;
+        let ammoCount = 5;
+        let gameOverTimeout;
+        let cannonballGroup; 
+
+        // --- ASET GRAFIK SVG ---
+        const crateSVG = `<svg width="50" height="50" viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg"><rect width="50" height="50" fill="#A0522D"/><path d="M2 25 H48 M25 2 V48" stroke="#6F371B" stroke-width="4"/><rect x="2" y="2" width="46" height="46" fill="none" stroke="#6F371B" stroke-width="4"/></svg>`;
+        const shipSVG = `<svg width="100" height="50" viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg"><path d="M5 25 C 10 10, 90 10, 95 25 L 95 45 L 5 45 Z" fill="#c0392b" stroke="#000" stroke-width="2"/><rect x="48" y="5" width="4" height="30" fill="#8B4513"/><path d="M52 5 L 72 15 L 52 25 Z" fill="#ecf0f1" stroke="#000" stroke-width="1"/></svg>`;
+        const cannonSVG = `<svg width="120" height="60" viewBox="0 0 120 60" xmlns="http://www.w3.org/2000/svg"><g transform="translate(0, 10)"><circle cx="30" cy="45" r="15" fill="#555"/><circle cx="90" cy="45" r="15" fill="#555"/><rect x="20" y="35" width="80" height="20" rx="5" fill="#555"/><g transform="rotate(-15 40 35)"><rect x="30" y="25" width="80" height="20" rx="5" fill="#333"/></g></g></svg>`;
+
+        const crateTexture = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(crateSVG);
+        const shipTexture = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(shipSVG);
+        const cannonTexture = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(cannonSVG);
+
+
+        // --- DEFINISI LEVEL ---
+        const levels = [
+            (world, startX, waterY, boxSize) => {
+                const crate = Bodies.rectangle(startX, waterY - boxSize/2, boxSize, boxSize, { render: { sprite: { texture: crateTexture } } });
+                const ship = Bodies.rectangle(startX, waterY - boxSize*1.5, boxSize * 2, boxSize / 2, { render: { sprite: { texture: shipTexture, xScale: 1, yScale: 1 } } });
+                return { bodies: [crate, ship], targets: [ship] };
+            },
+            (world, startX, waterY, boxSize) => {
+                const crates = [];
+                crates.push(Bodies.rectangle(startX, waterY - boxSize/2, boxSize, boxSize, { render: { sprite: { texture: crateTexture } } }));
+                crates.push(Bodies.rectangle(startX + boxSize * 2.5, waterY - boxSize/2, boxSize, boxSize, { render: { sprite: { texture: crateTexture } } }));
+                crates.push(Bodies.rectangle(startX + boxSize * 1.25, waterY - boxSize*1.5, boxSize*3, boxSize/2, { isStatic: true, render: { fillStyle: '#8B4513' } }));
+                const ship1 = Bodies.rectangle(startX, waterY - boxSize*2, boxSize * 2, boxSize / 2, { render: { sprite: { texture: shipTexture } } });
+                const ship2 = Bodies.rectangle(startX + boxSize * 2.5, waterY - boxSize*2, boxSize * 2, boxSize / 2, { render: { sprite: { texture: shipTexture } } });
+                return { bodies: [...crates, ship1, ship2], targets: [ship1, ship2] };
+            },
+            (world, startX, waterY, boxSize) => {
+                const crates = [];
+                 for (let i = 0; i < 3; i++) {
+                    crates.push(Bodies.rectangle(startX + i * boxSize, waterY - boxSize/2, boxSize, boxSize, { render: { sprite: { texture: crateTexture } } }));
+                }
+                for (let i = 0; i < 2; i++) {
+                    crates.push(Bodies.rectangle(startX + i * boxSize + boxSize/2, waterY - boxSize * 1.5, boxSize, boxSize, { render: { sprite: { texture: crateTexture } } }));
+                }
+                const ship = Bodies.rectangle(startX + boxSize, waterY - boxSize * 2.5, boxSize * 2, boxSize / 2, { render: { sprite: { texture: shipTexture } } });
+                return { bodies: [...crates, ship], targets: [ship] };
+            },
+            (world, startX, waterY, boxSize) => {
+                const crates = [];
+                crates.push(Bodies.rectangle(startX - boxSize, waterY - boxSize/2, boxSize, boxSize, { render: { sprite: { texture: crateTexture } } }));
+                crates.push(Bodies.rectangle(startX + boxSize, waterY - boxSize/2, boxSize, boxSize, { render: { sprite: { texture: crateTexture } } }));
+                const plank = Bodies.rectangle(startX, waterY - boxSize*1.5, boxSize * 4, boxSize / 4, { render: { fillStyle: '#8B4513' } });
+                const ship = Bodies.rectangle(startX, waterY - boxSize*2, boxSize * 2, boxSize / 2, { render: { sprite: { texture: shipTexture } } });
+                return { bodies: [...crates, plank, ship], targets: [ship] };
+            },
+            (world, startX, waterY, boxSize) => {
+                const crates = [];
+                crates.push(Bodies.rectangle(startX, waterY - boxSize/2, boxSize, boxSize*3, { render: { fillStyle: '#A0522D' } }));
+                crates.push(Bodies.rectangle(startX + boxSize*2, waterY - boxSize/2, boxSize, boxSize*3, { render: { fillStyle: '#A0522D' } }));
+                const ship1 = Bodies.rectangle(startX + boxSize, waterY - boxSize/2, boxSize * 2, boxSize / 2, { render: { sprite: { texture: shipTexture } } });
+                const ship2 = Bodies.rectangle(startX + boxSize, waterY - boxSize*2.5, boxSize * 2, boxSize / 2, { render: { sprite: { texture: shipTexture } } });
+                return { bodies: [...crates, ship1, ship2], targets: [ship1, ship2] };
+            }
+        ];
+
+        function setupLevel(levelIndex) {
+            levelCompleteModal.style.display = 'none';
+            gameCompleteModal.style.display = 'none';
+            gameOverModal.style.display = 'none';
+            clearTimeout(gameOverTimeout);
+
+            if (render) render.canvas.remove();
+            if (runner) Runner.stop(runner);
+            if (engine) World.clear(engine.world), Engine.clear(engine);
+
+            engine = Engine.create();
+            const world = engine.world;
+            
+            // PERBAIKAN: Buat grup tabrakan baru untuk setiap level
+            cannonballGroup = Body.nextGroup(true);
+
+            render = Render.create({
+                element: gameContainer,
+                engine: engine,
+                options: {
+                    width: gameContainer.clientWidth,
+                    height: gameContainer.clientHeight,
+                    wireframes: false,
+                    background: '#87CEEB'
+                }
+            });
+            Render.run(render);
+            runner = Runner.create();
+            Runner.run(runner, engine);
+
+            levelTitle.innerText = `Misi ${levelIndex + 1}`;
+            ammoCount = 5;
+            updateAmmoDisplay();
+
+            water = Bodies.rectangle(gameContainer.clientWidth / 2, gameContainer.clientHeight - 25, gameContainer.clientWidth, 50, { isStatic: true, render: { fillStyle: '#1E90FF' } });
+            
+            const cannon = Bodies.rectangle(180, gameContainer.clientHeight - 80, 120, 60, { 
+                isStatic: true,
+                collisionFilter: { mask: 0 },
+                render: { sprite: { texture: cannonTexture, xScale: 1.2, yScale: 1.2 } } 
+            });
+
+            const boxSize = 50;
+            const startX = gameContainer.clientWidth * 0.7;
+            const waterY = gameContainer.clientHeight - 50;
+            const levelData = levels[levelIndex](world, startX, waterY, boxSize);
+            enemyShips = levelData.targets;
+
+            World.add(world, [water, cannon, ...levelData.bodies]);
+            
+            createNewCannonball();
+
+            const mouse = Mouse.create(render.canvas);
+            mouseConstraint = MouseConstraint.create(engine, {
+                mouse: mouse,
+                constraint: { stiffness: 0.2, render: { visible: false } }
+            });
+            World.add(world, mouseConstraint);
+            render.mouse = mouse;
+
+            isFiring = false;
+
+            Events.on(engine, 'afterUpdate', checkWinCondition);
+            Events.on(mouseConstraint, 'enddrag', (event) => {
+                if (event.body === cannonball) {
+                    fireCannonball();
+                }
+            });
+        }
+        
+        function createNewCannonball() {
+            cannonball = Bodies.circle(200, gameContainer.clientHeight - 120, 15, { 
+                density: 0.005, 
+                restitution: 0.5, 
+                // PERBAIKAN: Atur grup tabrakan agar bola meriam tidak saling menabrak
+                collisionFilter: {
+                    group: cannonballGroup
+                },
+                render: { fillStyle: '#2C3E50' } 
+            });
+            World.add(engine.world, cannonball);
+            cannonConstraint = Constraint.create({
+                pointA: { x: 200, y: gameContainer.clientHeight - 120 },
+                bodyB: cannonball,
+                stiffness: 0.04,
+                length: 5,
+                render: { visible: false }
+            });
+            World.add(engine.world, cannonConstraint);
+        }
+
+        function fireCannonball() {
+            if (isFiring || ammoCount <= 0) return;
+            isFiring = true;
+            
+            ammoCount--;
+            updateAmmoDisplay();
+
+            // Lepaskan bola meriam dari constraint
+            setTimeout(() => {
+                cannonConstraint.bodyB = null;
+                // Jika masih ada amunisi, siapkan bola baru setelah jeda singkat
+                if (ammoCount > 0) {
+                    setTimeout(() => {
+                        createNewCannonball();
+                        isFiring = false;
+                    }, 500); // Jeda 500ms sebelum bola baru muncul
+                } else {
+                    // Jika amunisi habis, tunggu beberapa detik untuk melihat hasilnya
+                    gameOverTimeout = setTimeout(() => {
+                        if (enemyShips.length > 0) {
+                            gameOverModal.style.display = 'flex';
+                        }
+                    }, 7000);
+                }
+            }, 10);
+        }
+
+        function updateAmmoDisplay() {
+            ammoCountSpan.innerText = ammoCount;
+        }
+
+        function checkWinCondition() {
+            if (enemyShips.length === 0) return;
+            
+            const activeShips = enemyShips.filter(ship => {
+                const isSunk = ship.position.y > gameContainer.clientHeight - 60;
+                if (isSunk) {
+                    Composite.remove(engine.world, ship);
+                    return false;
+                }
+                return true;
+            });
+            
+            enemyShips = activeShips;
+
+            if (enemyShips.length === 0) {
+                clearTimeout(gameOverTimeout); 
+                Events.off(engine, 'afterUpdate', checkWinCondition);
+                if (currentLevel < levels.length - 1) {
+                    levelCompleteModal.style.display = 'flex';
+                } else {
+                    gameCompleteModal.style.display = 'flex';
+                }
+            }
+        }
+
+        resetButton.onclick = () => setupLevel(currentLevel);
+        tryAgainButton.onclick = () => setupLevel(currentLevel);
+        
+        nextLevelButton.onclick = () => {
+            currentLevel++;
+            setupLevel(currentLevel);
+        };
+        
+        playAgainButton.onclick = () => {
+            currentLevel = 0;
+            setupLevel(currentLevel);
+        };
+        
+        window.addEventListener('resize', () => {
+            if (render) {
+                render.bounds.max.x = gameContainer.clientWidth;
+                render.bounds.max.y = gameContainer.clientHeight;
+                render.options.width = gameContainer.clientWidth;
+                render.options.height = gameContainer.clientHeight;
+                render.canvas.width = gameContainer.clientWidth;
+                render.canvas.height = gameContainer.clientHeight;
+                setupLevel(currentLevel);
+            }
+        });
+
+        // Mulai game
+        window.onload = () => setupLevel(currentLevel);
+
+    </script>
+</body>
+</html>
